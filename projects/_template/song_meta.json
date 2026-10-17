@@ -1,0 +1,14 @@
+{
+  "title": "Song Title",
+  "artist": "Artist Name",
+  "language": "ja",
+  "audio_mode": "on_vocal",
+  "source_pv": "",
+  "bpm": 120,
+  "tags": [
+    "nikokara",
+    "ktv"
+  ],
+  "created_at": "2026-10-11",
+  "notes": "Standard song metadata template for nikokara production pipeline."
+}

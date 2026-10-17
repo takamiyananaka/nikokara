@@ -1,0 +1,49 @@
+[Script Info]
+; Chinese Classic 2-Line Alternating KTV Template
+; Standard Top/Bottom (Left/Right) alternation with smooth \kf fill wipe
+Title: Chinese Classic KTV Template
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+; Line 1 (Upper Left alternating line) - Inactive Base
+Style: KTV_L1_Base,Microsoft YaHei,68,&H00FFFFFF,&H00999999,&H00181512,&H80000000,-1,0,0,0,100,100,2,0,1,5.0,2.5,1,100,100,140,1
+; Line 1 - Active Highlight (Vibrant Orange #FF8C00 -> BGR &H00008CFF)
+Style: KTV_L1_Active,Microsoft YaHei,68,&H00008CFF,&H00FFFFFF,&H00181512,&H80000000,-1,0,0,0,100,100,2,0,1,5.0,2.5,1,100,100,140,1
+; Line 2 (Lower Right alternating line) - Inactive Base
+Style: KTV_L2_Base,Microsoft YaHei,68,&H00FFFFFF,&H00999999,&H00181512,&H80000000,-1,0,0,0,100,100,2,0,1,5.0,2.5,3,100,100,60,1
+; Line 2 - Active Highlight (Vivid Cyan/Blue #00D5FF -> BGR &H00FFD500 or Gold/Purple #D020FF)
+Style: KTV_L2_Active,Microsoft YaHei,68,&H00D020FF,&H00FFFFFF,&H00181512,&H80000000,-1,0,0,0,100,100,2,0,1,5.0,2.5,3,100,100,60,1
+; Countdown Dots (Gold #FFD700)
+Style: KTV_Countdown,Arial,58,&H0000D7FF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,10,0,1,4.0,2,1,100,100,210,1
+; Song Title Card
+Style: KTV_Title,Microsoft YaHei,46,&H00F5F5F5,&H00000000,&H00151515,&H80000000,-1,0,0,0,100,100,2,0,1,3.5,2,7,90,90,80,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; --- Title Card ---
+Dialogue: 0,0:00:01.00,0:00:06.00,KTV_Title,,90,90,80,,{\fad(800,800)}曲名：经典曲目 / Song Title\N演唱：歌手名 / Artist Name\N制作：纯K 经典双行卡拉OK
+
+; --- Countdown Dots Before Singing (Left-aligned above Line 1) ---
+Dialogue: 0,0:00:05.00,0:00:06.00,KTV_Countdown,,100,100,210,,{\fad(200,0)\c&H00505050&}●  {\c&H00505050&}●  {\c&H00505050&}●  {\c&H00505050&}●
+Dialogue: 0,0:00:06.00,0:00:07.00,KTV_Countdown,,100,100,210,,{\c&H0000D7FF&}●  {\c&H00505050&}●  {\c&H00505050&}●  {\c&H00505050&}●
+Dialogue: 0,0:00:07.00,0:00:08.00,KTV_Countdown,,100,100,210,,{\c&H0000D7FF&}●  {\c&H0000D7FF&}●  {\c&H00505050&}●  {\c&H00505050&}●
+Dialogue: 0,0:00:08.00,0:00:09.00,KTV_Countdown,,100,100,210,,{\c&H0000D7FF&}●  {\c&H0000D7FF&}●  {\c&H0000D7FF&}●  {\c&H00505050&}●
+Dialogue: 0,0:00:09.00,0:00:10.00,KTV_Countdown,,100,100,210,,{\fad(0,200)\c&H0000D7FF&}●  {\c&H0000D7FF&}●  {\c&H0000D7FF&}●  {\c&H0000D7FF&}●
+
+; --- Line 1 (Upper Left: Start 00:10.00, Sing 00:10.00 - 00:15.00) ---
+Dialogue: 0,0:00:08.50,0:00:15.50,KTV_L1_Base,,100,100,140,,{\fad(300,300)}海阔天空在勇敢以后
+Dialogue: 1,0:00:10.00,0:00:15.00,KTV_L1_Active,,100,100,140,,{\kf60}海{\kf50}阔{\kf60}天{\kf70}空{\kf60}在{\kf50}勇{\kf70}敢{\kf80}以{\kf90}后
+
+; --- Line 2 (Lower Right: Pre-show 00:12.00, Sing 00:15.50 - 00:21.00) ---
+Dialogue: 0,0:00:12.50,0:00:21.50,KTV_L2_Base,,100,100,60,,{\fad(300,300)}要拿执着将命运的锁打破
+Dialogue: 1,0:00:15.50,0:00:21.00,KTV_L2_Active,,100,100,60,,{\kf50}要{\kf50}拿{\kf60}执{\kf60}着{\kf50}将{\kf60}命{\kf50}运{\kf40}的{\kf60}锁{\kf80}打{\kf90}破
+
+; --- Line 1 (Next Phrase Upper Left: Pre-show 00:19.00, Sing 00:21.50 - 00:27.00) ---
+Dialogue: 0,0:00:19.00,0:00:27.50,KTV_L1_Base,,100,100,140,,{\fad(300,300)}冷眼嘲笑不过是风声吹过
+Dialogue: 1,0:00:21.50,0:00:27.00,KTV_L1_Active,,100,100,140,,{\kf60}冷{\kf50}眼{\kf50}嘲{\kf60}笑{\kf50}不{\kf50}过{\kf50}是{\kf60}风{\kf50}声{\kf40}吹{\kf80}过

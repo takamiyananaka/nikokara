@@ -1,0 +1,48 @@
+[Script Info]
+; Bilingual (Japanese + Chinese Translation) Karaoke Template
+; Main line: Japanese character-by-character \kf wipe
+; Sub line: Chinese translation synchronized display
+Title: NicoKara Bilingual Template (JA + ZH)
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+; Japanese Main Line - Base (Inactive White)
+Style: Biling_Main_Base,Yu Gothic,62,&H00FFFFFF,&H00888888,&H00181410,&H80000000,-1,0,0,0,100,100,1,0,1,4.5,2,2,60,60,95,1
+; Japanese Main Line - Active Wipe (Vivid Emerald/Cyan #00FFCC -> BGR &H00CCFF00)
+Style: Biling_Main_Active,Yu Gothic,62,&H00CCFF00,&H00FFFFFF,&H00181410,&H80000000,-1,0,0,0,100,100,1,0,1,4.5,2,2,60,60,95,1
+; Chinese Translation Subtitle (Soft Gold/White #FFF5CC -> BGR &H00CCF5FF)
+Style: Biling_Sub_ZH,Microsoft YaHei,38,&H00CCF5FF,&H00808080,&H00181410,&H80000000,-1,0,0,0,100,100,1,0,1,3.5,1.5,2,60,60,38,1
+; Countdown Dots
+Style: Biling_Countdown,Arial,54,&H0000D7FF,&H00FFFFFF,&H00151515,&H80000000,-1,0,0,0,100,100,8,0,1,4.0,2,2,60,60,165,1
+; Title Card
+Style: Biling_Title,Yu Gothic,42,&H00F0F0F0,&H00000000,&H001B1B1B,&H80000000,-1,0,0,0,100,100,2,0,1,3.0,1.5,7,80,80,75,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+; --- Title Card ---
+Dialogue: 0,0:00:01.00,0:00:06.00,Biling_Title,,80,80,75,,{\fad(800,800)}♪ 曲名：夜に駆ける (向夜晚奔去)\N♪ 歌手：YOASOBI\N♪ 译配：双语 NicoKara 对照
+
+; --- Countdown Dots ---
+Dialogue: 0,0:00:05.50,0:00:06.50,Biling_Countdown,,0,0,165,,{\fad(200,0)\an2\c&H00555555&}●  {\c&H00555555&}●  {\c&H00555555&}●
+Dialogue: 0,0:00:06.50,0:00:07.50,Biling_Countdown,,0,0,165,,{\an2\c&H0000D7FF&}●  {\c&H00555555&}●  {\c&H00555555&}●
+Dialogue: 0,0:00:07.50,0:00:08.50,Biling_Countdown,,0,0,165,,{\an2\c&H0000D7FF&}●  {\c&H0000D7FF&}●  {\c&H00555555&}●
+Dialogue: 0,0:00:08.50,0:00:09.50,Biling_Countdown,,0,0,165,,{\fad(0,200)\an2\c&H0000D7FF&}●  {\c&H0000D7FF&}●  {\c&H0000D7FF&}●
+
+; --- Sample Line 1 ---
+; Japanese Base
+Dialogue: 0,0:00:09.50,0:00:15.50,Biling_Main_Base,,60,60,95,,{\fad(250,250)\an2}沈むように溶けてゆくように
+; Japanese Active \kf Wipe
+Dialogue: 1,0:00:09.50,0:00:15.50,Biling_Main_Active,,60,60,95,,{\fad(250,250)\an2}{\kf40}沈{\kf50}む{\kf40}よ{\kf50}う{\kf40}に{\kf60}溶{\kf50}け{\kf40}て{\kf50}ゆ{\kf40}く{\kf50}よ{\kf40}う{\kf50}に
+; Chinese Subtitle
+Dialogue: 0,0:00:09.50,0:00:15.50,Biling_Sub_ZH,,60,60,38,,{\fad(250,250)\an2}仿佛沉没一般 仿佛融化一般
+
+; --- Sample Line 2 ---
+Dialogue: 0,0:00:16.00,0:00:22.50,Biling_Main_Base,,60,60,95,,{\fad(250,250)\an2}二人だけの空が広がる夜に
+Dialogue: 1,0:00:16.00,0:00:22.50,Biling_Main_Active,,60,60,95,,{\fad(250,250)\an2}{\kf40}二{\kf40}人{\kf50}だ{\kf40}け{\kf50}の{\kf50}空{\kf40}が{\kf60}広{\kf50}が{\kf40}る{\kf60}夜{\kf60}に
+Dialogue: 0,0:00:16.00,0:00:22.50,Biling_Sub_ZH,,60,60,38,,{\fad(250,250)\an2}在唯有两人的天空蔓延的夜晚

@@ -1,0 +1,99 @@
+# ==============================================================================
+# NicoKara & 纯K Production Workspace - .gitignore
+# ==============================================================================
+
+# Python Bytecode & Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Virtual Environments
+.venv/
+venv/
+env/
+ENV/
+
+# IDE & Editor Configuration
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+
+# OS Generated Artifacts
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Desktop.ini
+
+# Logs & Temporary Files
+*.log
+*.tmp
+*.temp
+temp/
+tmp/
+
+# ==============================================================================
+# Project-Specific Media & Large Binary Asset Rules
+# ==============================================================================
+
+# 1. Stem Separation Audio (WAV files can exceed 100MB and are generated via Demucs)
+projects/*/01_audio/*.wav
+projects/*/01_audio/*.flac
+
+# 2. Rendered Video Outputs (Full KTV MP4s and preview MP4s are generated via FFmpeg)
+projects/*/04_output/*.mp4
+projects/*/04_output/preview/*.mp4
+projects/*/04_output/preview/*.avi
+projects/*/04_output/preview/*.mkv
+
+# 3. QA Inspection Frames & Debug Screencaps
+projects/*/04_output/qa_*
+projects/*/04_output/preview/*.png
+projects/*/04_output/preview/test_*
+projects/*/04_output/preview/temp_*
+projects/*/04_output/preview/preview_frame_*
+projects/*/04_output/preview/preview_crop_*
+*.png.png
+
+# 4. Ensure Essential Structural & Configuration Files Are NEVER Ignored
+!projects/**/.gitkeep
+!projects/**/song_meta.json
+!projects/**/locked_versions.json
+!projects/**/README.md
+!projects/*/02_lyrics/*.lrc
+!projects/*/02_lyrics/*.txt
+!projects/*/02_lyrics/*.ass
+!projects/*/02_lyrics/*.json
+!projects/*/03_video_bg/cover.jpg
+!projects/*/03_video_bg/cover.png
+!projects/*/03_video_bg/ambient_bg_1080p.png
