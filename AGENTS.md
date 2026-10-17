@@ -71,6 +71,7 @@ nikokara/
     ├── verify_production_mp4.py    # Production MP4 container, FastStart & stream validator
     ├── separate_vocals.py          # Demucs v4 HTDemucs stem separation engine
     ├── verify_acoustic_alignment.py # Automated CI acoustic alignment invariant validator
+    ├── verify_timeline_regression.py # Automated CI timeline drift & zero-regression baseline validator
     └── new_song.py                 # Scaffold new project from _template
 ```
 
