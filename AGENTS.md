@@ -8,7 +8,10 @@
 
 ## Core Governance & Workflow Rules
 - **Prioritize Open Source**: Always research and reuse mature GitHub open-source tools first (e.g., UVR5/Demucs v4, NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn + torchaudio, pykakasi/fugashi, FFmpeg/libass). Custom development is strictly restricted to thin orchestration glue and requires explicit justification and user approval.
-- **Git Version Control & Snapshot Rollback Redline**: 每次重大代码重构、对齐算法调试或实验性特性开发前，必须确保当前工作区拥有清晰的 Git 提交检查点（Atomic Commit）或专用分支。一旦改动未达预期或发生效果劣化，严禁依赖人工逐行修改“肉眼人肉回退”，必须使用 `git restore` / `git checkout` 干净、毫秒级一键回退至已验证的稳定基线。
+- **Git Version Control & Snapshot Rollback Redline**: 每次重大代码重构、对齐算法调试或实验性特性开发前，必须确保当前工作区拥有清晰的 Git 提交检查点（Atomic Commit）或专用分支。一旦改动未达预期或发生效果劣化，严禁依赖人工逐行修改“肉眼人肉回退”，必须使用 `git restore .` / `git checkout` 干净、毫秒级一键回退至已验证的稳定基线。
+- **Anti-Whack-A-Mole 15-Minute / 2-Attempt Circuit Breaker (打地鼠式盲目调试熔断机制)**: 针对单句或局部对齐瑕疵的优化，严格执行“双循环熔断器”：若连续 2 次修改未解决问题，或单项优化累计耗时超 15 分钟且引发关联句时间轴抖动，必须**强制触发熔断终止**。立即执行 `git restore .` 瞬间回滚，严禁在错误代码上递进叠加更多启发式经验垫片。熔断后转向开源标杆调研或向用户发起精准技术方案选型（主动提议 `grill-me`）。
+- **Zero-Regression Baseline Assertion (时间轴基线无损回归门禁)**: 在调整任何对齐逻辑前，必须导出当前全曲 `aligned_full.json` 作为快照基准（Baseline）。改动后必须执行全曲时间戳差分比对（Diff Assertion）：除明确声明修复的目标句外，全曲其余既有合格句起止声学漂移必须 $\le 40\text{ms}$，非目标句的误伤率必须严格为 0。未通过无损回归门禁前严禁生成 ASS 字幕。
+- **Data-Driven Isolation Policy (数据驱动配置隔离与核心算法冻结原则)**: 核心对齐算法（MMS CTC 声学发射矩阵与双遍借还正则化）全局冻结；严禁在核心算法代码中为特定歌曲的特例行硬编码魔数或私有能量门限。所有特异性微调（如交叠和声起止约束、超长尾音共鸣保护）必须严格收敛于数据配置层（如 `mono_lyrics_db.py` 句级/字级结构化元数据补丁）。
 - **Human-in-the-Loop Gatekeeping**: Stop before taking creative, irreversible, or long-running execution steps. Always present a concise next-step plan and wait for explicit user confirmation ("通过" / "确认") before proceeding.
 - **Autonomous Specification Maintenance & Evolution**: Strictly enforce the [Autonomous Specification Maintenance & Evolution Protocol](#autonomous-specification-maintenance--evolution-protocol-规范自主动态运维协议). AI must proactively codify validated rules, aggressively prune stale directives, and trigger the Post-Task Hook before delivering any task without waiting for human prompts.
 - **60-Second Standardized Preview & Benchmark Gatekeeper**: Before launching full-length video synthesis on multi-minute songs, the pipeline must generate a strictly standardized **60-second (1 minute)** preview clip (covering intro floating typography fadeout, 3-dot countdown, and dual-line continuous wiping handovers) accompanied by machine-vision frame assertions. Full rendering proceeds only upon explicit user approval ("通过" / "确认"). Unapproved historical preview assets are automatically pruned, while user-confirmed benchmark versions are permanently locked and retained.
@@ -211,6 +214,9 @@ nikokara/
 24. **严禁标点符号死白留滞（Anti-Dead White Punctuation）**：严禁在字幕擦色阶段将括号等辅助标点孤立为不可擦色的死白文本；必须执行 4cs 伴随擦色标准，前括号继承后接首字起唱，后括号继承前接末字释音。
 25. **严禁主唱与和声混杂同轨（Anti-Lead-Backing Monolithic Bleeding）**：严禁将和声伴唱文本（如带有括号的副旋律、合音或伴唱）直接硬塞入主歌词行（Track 1/2）进行混合声学对齐与擦色；必须将主唱（`lead`）与和声（`backing`）彻底解耦，主唱保持 100% 干净歌词，和声独立切片对齐并在右上角（$Y=220$）独立生命周期渲染，100% 杜绝和声拉扯主歌词时间轴导致跨行负间隙与死白死锁。
 26. **严禁主唱与和声多轨声学切片互相串音与反向挤压（Anti-Multi-Track Acoustic Bleed & Backward Crushing）**：严禁在主唱与和声共存时使用无约束切片或盲目互相刚性截断。主唱切片右界严禁侵入后接和声起音区（避免行尾字如 Line 6 `覚` 冻结至和声释放点）；和声切片必须具备 +0.40s 卷积感受野前瞻缓冲（杜绝尾字如 Backing 3 `の` 提前坍缩）；在 Pass 2 衰减阶段，和声衰减右界必须识别主唱交叠唱法，严禁在和声与主唱共鸣伴唱时强制反向推挤和声导致字符严重压碎。
+27. **严禁全局参数魔改适配局部特例（Anti-Global Patching for Local Corner Cases）**：严禁为了迁就某 1~2 个特殊长音或转音特例，直接修改全局切片前瞻区间、能量本底阈值或全局双向借还正则化参数，引发全曲 95%+ 既有合格句大面积劣化的连带灾难；特异句必须且仅能通过 `mono_lyrics_db.py` 结构化元数据补丁进行局部隔离调整。
+28. **严禁无基线比对的盲目验收（Anti-Blind Acceptance without Baseline Diff）**：严禁仅凭单句局部目测或单一指标通过即声称完成优化；必须与调整前的 Baseline JSON 执行全曲毫秒级差分比对（Diff），非目标修复句的起止声学漂移必须 $\le 40\text{ms}$，严禁暗度陈仓式引入静默退化。
+29. **严禁层叠经验补丁陷入死循环（Anti-Cascading Patching Spiral）**：严禁在一次失败的补丁代码上未经版本回滚直接追加第二层、第三层启发式垫片（如先加能量阈值，再加时间垫片，再加窗口限制）；一旦尝试失败，必须先 `git restore .` 彻底清空工作树回归基准，再重新思考。
 
 ---
 
@@ -258,6 +264,7 @@ nikokara/
 - [ ] **视觉画幅**：背景是否为满幅 1920×1080，专辑封面是否严格处于中间 1080×1080（无上下黑边），两侧光学模糊是否自然平滑。
 - [ ] **片头信息**：是否在第 1 秒（`00:01.00`）起平滑显现，是否完全无边框/无底色卡片自然悬浮，是否平滑显示至首句歌词出现点才消失。
 - [ ] **声学时序与咬合**：是否采用 0.50s 独立解耦前瞻切片与双遍对齐架构，尾元音是否经过能量衰减追踪自然释放，字级擦色节奏是否与人声物理发音毫秒级贴合，无任何提前抢跑或滞后拖沓；是否经摩拉感知双向借还平滑正则化且 100% 通过全曲 CI 质量断言（`verify_acoustic_alignment.py`）。
+- [ ] **时间轴无损回归比对**：是否已与本次修改前的 Baseline JSON 进行全曲毫秒级差分比对（Diff），确保非目标修复句的起止漂移严格 $\le 40\text{ms}$，非目标句误伤率为 0。
 - [ ] **标点与退场**：括号等辅助标点是否执行 4cs 伴随擦色，字幕退场时间是否与真实声学释放自然联动，无死白残留与提前闪退。
 - [ ] **歌词字幕**：主字 124px / 假名 62px 层次是否分明，双行交替轨道交接是否瞬时利落无残留。
 - [ ] **和声与伴唱字幕**：是否执行商业级 DAM/JOYSOUND 和声标准，主唱词条是否 100% 清理括号和声，和声是否在右上角（$Y=220$）使用 64px 薰衣草紫（`#D896FF`）独立双层擦色与独立生命周期显隐。
