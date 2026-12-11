@@ -1,6 +1,9 @@
 {
   "title": "Song Title",
   "artist": "Artist Name",
+  "composer": "",
+  "vocal": "",
+  "source": "",
   "language": "ja",
   "audio_mode": "on_vocal",
   "source_pv": "",

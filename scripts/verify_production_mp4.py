@@ -7,26 +7,13 @@ import argparse
 import subprocess
 import sys
 from pathlib import Path
+
+# Ensure repository root is on sys.path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from PIL import Image
 
-
-def find_ffmpeg() -> str:
-    """Locate a valid FFmpeg executable."""
-    try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if Path(exe).is_file():
-            return exe
-    except Exception:
-        pass
-    import shutil
-    which = shutil.which("ffmpeg")
-    if which:
-        return which
-    capcut_exe = Path(r"D:\AAAtools\CapCut\6.3.0.2438\ffmpeg.exe")
-    if capcut_exe.is_file():
-        return str(capcut_exe)
-    raise FileNotFoundError("FFmpeg executable not found.")
+from scripts.env_utils import get_ffmpeg_bin
 
 
 def verify_mp4(mp4_path: Path) -> bool:
@@ -35,7 +22,7 @@ def verify_mp4(mp4_path: Path) -> bool:
         print(f"[ERROR] Target MP4 not found: {mp4_path}", file=sys.stderr)
         return False
 
-    ffmpeg = find_ffmpeg()
+    ffmpeg = str(get_ffmpeg_bin())
     stat = mp4_path.stat()
     size_mb = stat.st_size / (1024 * 1024)
     print(f"=== File Stats ===")
@@ -55,7 +42,14 @@ def verify_mp4(mp4_path: Path) -> bool:
 
     # Probe stream metadata
     cmd = [ffmpeg, "-i", str(mp4_path), "-hide_banner"]
-    res = subprocess.run(cmd, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    res = subprocess.run(
+        cmd,
+        stderr=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     print("\n=== Stream Metadata ===")
     print(res.stderr)
 
@@ -74,28 +68,32 @@ def verify_mp4(mp4_path: Path) -> bool:
         qa_dir = mp4_path.parent / "qa_verification"
     qa_dir.mkdir(parents=True, exist_ok=True)
 
-    if duration_sec is not None and duration_sec < 120.0:
-        # Standardized 60-second preview clip keyframes
+    is_preview_clip = mp4_path.parent.name == "preview" or (duration_sec is not None and duration_sec < 180.0 and "preview" in mp4_path.name.lower())
+
+    if is_preview_clip and duration_sec is not None:
+        # Standardized preview clip keyframes (dynamic ratio distribution)
+        preview_ratios = [0.06, 0.15, 0.35, 0.60, 0.85]
         check_times = [
-            (3.5, "preview_t03m5s_countdown_dual_ready"),
-            (6.0, "preview_t06m0s_line01_active_singing"),
-            (12.0, "preview_t12m0s_line02_singing_handover"),
-            (18.0, "preview_t18m0s_line03_singing_handover"),
+            (
+                round(duration_sec * r, 2),
+                f"preview_t{int(duration_sec * r // 60):02d}m{int(duration_sec * r % 60):02d}s_p{int(r * 100):02d}",
+            )
+            for r in preview_ratios
+        ]
+    elif duration_sec is not None:
+        # Full-length song production keyframes dynamically sampled at 6 representative ratios
+        production_ratios = [0.05, 0.20, 0.40, 0.60, 0.80, 0.95]
+        check_times = [
+            (
+                round(duration_sec * r, 2),
+                f"t{int(duration_sec * r // 60):02d}m{int(duration_sec * r % 60):02d}s_ratio_{int(r * 100):02d}pct",
+            )
+            for r in production_ratios
         ]
     else:
-        # Full-length song production keyframes
-        candidate_times = [
-            (10.0, "t00m10s_intro_floating_song_info"),
-            (60.0, "t01m00s_intro_pure_instrumental_clear_screen"),
-            (108.0, "t01m48s_verse1_first_line_singing"),
-            (278.0, "t04m38s_verse2_line25_dark_box_singing"),
-            (500.0, "t08m20s_climax_dual_line_active"),
-            (680.0, "t11m20s_outro_fade_instrumental"),
-        ]
-        if duration_sec is not None:
-            check_times = [item for item in candidate_times if item[0] < duration_sec - 1.0]
-        else:
-            check_times = candidate_times
+        # Fallback when duration could not be parsed
+        candidate_times = [10.0, 60.0, 120.0, 240.0, 360.0, 480.0]
+        check_times = [(t, f"t{int(t // 60):02d}m{int(t % 60):02d}s") for t in candidate_times]
 
     print("\n=== Extracting Verification Keyframes ===")
     for t_sec, label in check_times:
@@ -121,14 +119,29 @@ def main() -> int:
         "mp4",
         nargs="?",
         default=None,
-        help="Path to production MP4.",
+        help="Path to production MP4 or song project directory.",
+    )
+    parser.add_argument(
+        "--project",
+        default=None,
+        help="Path to song project directory.",
     )
     args = parser.parse_args()
-    if args.mp4:
-        target = Path(args.mp4).resolve()
-    else:
-        base_dir = Path(__file__).resolve().parent.parent
-        target = base_dir / "projects" / "<song_slug>" / "04_output" / "<song_slug>_on_vocal.mp4"
+    target_arg = args.mp4 or args.project
+    if not target_arg:
+        parser.error("Path to production MP4 or --project is required.")
+
+    target = Path(target_arg).resolve()
+    if target.is_dir():
+        out_dir = target / "04_output"
+        candidates = [p for p in out_dir.glob("*.mp4") if p.is_file() and p.parent.name != "preview"]
+        if candidates:
+            # Prefer on_vocal
+            on_vocal = [c for c in candidates if "on_vocal" in c.name or "on vocal" in c.name]
+            target = on_vocal[0] if on_vocal else candidates[0]
+        else:
+            print(f"[ERROR] No production MP4 found in {out_dir}", file=sys.stderr)
+            return 1
 
     success = verify_mp4(target)
     return 0 if success else 1

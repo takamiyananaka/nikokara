@@ -39,6 +39,9 @@ class SongConfig:
     bpm: int
     source_pv: str
     tags: list[str]
+    composer: str = ""
+    vocal: str = ""
+    source: str = ""
 
 
 def sanitize_slug(name: str) -> str:
@@ -107,6 +110,9 @@ def create_project(
     meta_payload = {
         "title": config.title,
         "artist": config.artist,
+        "composer": config.composer,
+        "vocal": config.vocal,
+        "source": config.source,
         "language": config.language,
         "audio_mode": config.audio_mode,
         "source_pv": config.source_pv,
@@ -154,6 +160,24 @@ def build_parser() -> argparse.ArgumentParser:
         "-a",
         default="Unknown Artist",
         help="Artist name (e.g. 'supercell feat. 初音ミク').",
+    )
+    parser.add_argument(
+        "--composer",
+        "-c",
+        default="",
+        help="Composer name (e.g. 'Taishi').",
+    )
+    parser.add_argument(
+        "--vocal",
+        "-v",
+        default="",
+        help="Vocalist name (e.g. 'みとせのりこ').",
+    )
+    parser.add_argument(
+        "--source",
+        "-s",
+        default="",
+        help="Source work or album name (e.g. 'Missing-X-Link').",
     )
     parser.add_argument(
         "--lang",
@@ -217,6 +241,9 @@ def main() -> int:
             bpm=args.bpm,
             source_pv=args.source_pv.strip(),
             tags=tag_list,
+            composer=args.composer.strip(),
+            vocal=args.vocal.strip(),
+            source=args.source.strip(),
         )
 
         project_path = create_project(workspace_root, config, force=args.force)

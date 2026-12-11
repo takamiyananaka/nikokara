@@ -7,26 +7,13 @@ import argparse
 import subprocess
 import sys
 from pathlib import Path
+
+# Ensure repository root is on sys.path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from PIL import Image
 
-
-def find_ffmpeg() -> str:
-    """Locate a valid FFmpeg executable."""
-    try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if Path(exe).is_file():
-            return exe
-    except Exception:
-        pass
-    import shutil
-    which = shutil.which("ffmpeg")
-    if which:
-        return which
-    capcut_exe = Path(r"D:\AAAtools\CapCut\6.3.0.2438\ffmpeg.exe")
-    if capcut_exe.is_file():
-        return str(capcut_exe)
-    raise FileNotFoundError("FFmpeg executable not found.")
+from scripts.env_utils import get_ffmpeg_bin
 
 
 def generate_ambient_background(cover_path: Path, output_path: Path) -> Path:
@@ -45,7 +32,7 @@ def generate_ambient_background(cover_path: Path, output_path: Path) -> Path:
     Returns:
         Path to the rendered ambient background image.
     """
-    ffmpeg = find_ffmpeg()
+    ffmpeg = str(get_ffmpeg_bin())
     filter_complex = (
         "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=30:5[bg];"
         "[0:v]scale=1080:1080[fg];"
@@ -69,12 +56,21 @@ def generate_ambient_background(cover_path: Path, output_path: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate 1080P ambient background.")
     parser.add_argument(
+        "project_dir",
+        nargs="?",
+        default=None,
+        help="Path to project directory.",
+    )
+    parser.add_argument(
         "--project",
-        default="projects/<song_slug>",
+        default=None,
         help="Path to project directory.",
     )
     args = parser.parse_args()
-    project_dir = Path(args.project).resolve()
+    proj = args.project_dir or args.project
+    if not proj:
+        parser.error("project directory is required.")
+    project_dir = Path(proj).resolve()
     bg_dir = project_dir / "03_video_bg"
     cover_candidates = [
         bg_dir / "cover.jpg",

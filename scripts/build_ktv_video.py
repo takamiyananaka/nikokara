@@ -10,16 +10,22 @@ Supports four audio track modes:
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
-from pathlib import Path
 
+# Ensure repository root is on sys.path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-DEFAULT_CAPCUT_FFMPEG = Path(r"D:\AAAtools\CapCut\6.3.0.2438\ffmpeg.exe")
+from scripts.env_utils import get_ffmpeg_bin
+from scripts.make_ambient_bg_full import generate_ambient_background
 
 
 @dataclass(frozen=True)
@@ -59,17 +65,11 @@ class BuildContext:
     start: str | None = None
     duration: str | float | None = None
     movflags: str = "+faststart"
+    encoder: str = "libx264"
 
 
 def find_ffmpeg(explicit_path: str | None = None) -> Path:
     """Locate a valid FFmpeg executable.
-
-    Search hierarchy:
-    1. CLI argument `--ffmpeg-path`
-    2. Environment variable `FFMPEG_PATH`
-    3. `imageio_ffmpeg` installed binary (full libass support)
-    4. System PATH lookup (`shutil.which('ffmpeg')`)
-    5. Bundled fallback: `D:\\AAAtools\\CapCut\\6.3.0.2438\\ffmpeg.exe`
 
     Args:
         explicit_path: Custom path provided via command-line arguments.
@@ -86,31 +86,104 @@ def find_ffmpeg(explicit_path: str | None = None) -> Path:
             return candidate
         raise FileNotFoundError(f"Specified FFmpeg binary not found at '{candidate}'.")
 
-    env_path = os.environ.get("FFMPEG_PATH")
-    if env_path:
-        candidate = Path(env_path).resolve()
-        if candidate.is_file():
-            return candidate
+    return get_ffmpeg_bin()
 
+
+def detect_best_h264_encoder(ffmpeg_bin: Path) -> str:
+    """Detect available hardware H.264 encoders and test with a 1-frame probe.
+
+    Probe priority: h264_nvenc (NVIDIA) -> h264_qsv (Intel) -> h264_amf (AMD) -> libx264 (CPU fallback).
+
+    Args:
+        ffmpeg_bin: Path to the FFmpeg executable.
+
+    Returns:
+        Best working encoder string name ('h264_nvenc', 'h264_qsv', 'h264_amf', or 'libx264').
+    """
     try:
-        import imageio_ffmpeg
-        candidate = Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve()
-        if candidate.is_file():
-            return candidate
+        res = subprocess.run(
+            [str(ffmpeg_bin), "-encoders"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        available_text = res.stdout
     except Exception:
-        pass
+        return "libx264"
 
-    which_path = shutil.which("ffmpeg")
-    if which_path:
-        return Path(which_path).resolve()
+    candidates = ["h264_nvenc", "h264_qsv", "h264_amf"]
+    for enc in candidates:
+        if enc in available_text:
+            probe_cmd = [
+                str(ffmpeg_bin), "-y", "-hide_banner",
+                "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.04",
+                "-frames:v", "1",
+                "-c:v", enc,
+                "-pix_fmt", "yuv420p",
+                "-f", "null", "-",
+            ]
+            try:
+                probe = subprocess.run(
+                    probe_cmd,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=5,
+                )
+                if probe.returncode == 0:
+                    return enc
+            except Exception:
+                pass
 
-    if DEFAULT_CAPCUT_FFMPEG.is_file():
-        return DEFAULT_CAPCUT_FFMPEG.resolve()
+    return "libx264"
 
-    raise FileNotFoundError(
-        "FFmpeg executable not found. Install FFmpeg to system PATH or specify "
-        "with --ffmpeg-path or set FFMPEG_PATH environment variable."
-    )
+
+def get_video_encoder_args(
+    encoder: str,
+    crf: int = 19,
+    preset: str = "medium",
+) -> list[str]:
+    """Generate video encoding arguments for the selected encoder.
+
+    Args:
+        encoder: Target encoder name ('h264_nvenc', 'h264_qsv', 'h264_amf', or 'libx264').
+        crf: Quality factor or CRF value.
+        preset: Encoding preset.
+
+    Returns:
+        List of FFmpeg arguments configuring the video codec.
+    """
+    if encoder == "h264_nvenc":
+        return [
+            "-c:v", "h264_nvenc",
+            "-cq", str(crf),
+            "-preset", "p4",
+            "-pix_fmt", "yuv420p",
+        ]
+    if encoder == "h264_qsv":
+        return [
+            "-c:v", "h264_qsv",
+            "-global_quality", "21",
+            "-preset", "medium",
+            "-pix_fmt", "yuv420p",
+        ]
+    if encoder == "h264_amf":
+        return [
+            "-c:v", "h264_amf",
+            "-rc", "cqp",
+            "-qp_i", str(crf),
+            "-qp_p", str(crf),
+            "-quality", "balanced",
+            "-pix_fmt", "yuv420p",
+        ]
+    # Default fallback to libx264
+    return [
+        "-c:v", "libx264",
+        "-preset", preset,
+        "-crf", str(crf),
+        "-pix_fmt", "yuv420p",
+    ]
 
 
 def escape_ffmpeg_filter_path(path: Path) -> str:
@@ -200,6 +273,15 @@ def resolve_project_inputs(
                 "Place a background video (pv_bg.mp4) or album cover image (cover.jpg/png)."
             )
         video_bg = video_candidate
+
+    # Mandatory static ambient background pre-rendering and caching
+    image_exts = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+    if video_bg.suffix.lower() in image_exts and video_bg.name != "ambient_bg_1080p.png":
+        ambient_path = project_dir / "03_video_bg" / "ambient_bg_1080p.png"
+        if not ambient_path.is_file():
+            print(f"[Cache] Pre-rendering static ambient background: {ambient_path.name} from {video_bg.name}...")
+            generate_ambient_background(video_bg, ambient_path)
+        video_bg = ambient_path
 
     # 2. Vocal / Original audio
     vocal_audio: Path | None = None
@@ -301,27 +383,24 @@ def build_ffmpeg_command(ctx: BuildContext) -> list[str]:
             Tuple of (filter_complex_string_or_none, output_map_label).
         """
         if is_image_bg:
-            if ctx.video_bg.name.startswith("ambient_bg"):
-                parts = [f"[{input_label}]setsar=1[vbase]"]
-            elif ctx.bg_style == "fill":
+            if ctx.bg_style == "fill" and not ctx.video_bg.name.startswith("ambient_bg"):
                 parts = [f"[{input_label}]scale=1920:1080,setsar=1[vbase]"]
             else:
-                # Modern streaming aesthetic: Blurred ambient background + sharp centered album cover (1080p full height)
-                parts = [
-                    f"[{input_label}]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=30:5[bg]",
-                    f"[{input_label}]scale=1080:1080[fg]",
-                    "[bg][fg]overlay=(W-w)/2:0,setsar=1[vbase]",
-                ]
+                parts = [f"[{input_label}]setsar=1[vbase]"]
             if has_sub:
                 parts.append(f"[vbase]{sub_filter_str}[vout]")
                 return ";".join(parts), "[vout]"
             return ";".join(parts), "[vbase]"
 
+        # Video background: ensure 1920x1080 scaling and square SAR for native 1080p subtitles
+        parts = [f"[{input_label}]scale=1920:1080,setsar=1[vbase]"]
         if has_sub:
-            return f"[{input_label}]{sub_filter_str}[vout]", "[vout]"
-        return None, input_label
+            parts.append(f"[vbase]{sub_filter_str}[vout]")
+            return ";".join(parts), "[vout]"
+        return ";".join(parts), "[vbase]"
 
     vfilter_str, vout_label = assemble_video_filter("0:v")
+    enc_args = get_video_encoder_args(ctx.encoder, crf=ctx.crf, preset=ctx.preset)
 
     if ctx.audio_mode == "on_vocal":
         # Input: either separate vocal/original audio or audio inside video_bg
@@ -338,10 +417,7 @@ def build_ffmpeg_command(ctx: BuildContext) -> list[str]:
 
         cmd.extend([
             "-map", audio_map,
-            "-c:v", "libx264",
-            "-preset", ctx.preset,
-            "-crf", str(ctx.crf),
-            "-pix_fmt", "yuv420p",
+            *enc_args,
             "-c:a", "aac",
             "-b:a", "320k",
             "-ar", "48000",
@@ -360,10 +436,7 @@ def build_ffmpeg_command(ctx: BuildContext) -> list[str]:
 
         cmd.extend([
             "-map", "1:a:0",
-            "-c:v", "libx264",
-            "-preset", ctx.preset,
-            "-crf", str(ctx.crf),
-            "-pix_fmt", "yuv420p",
+            *enc_args,
             "-c:a", "aac",
             "-b:a", "320k",
             "-ar", "48000",
@@ -383,21 +456,19 @@ def build_ffmpeg_command(ctx: BuildContext) -> list[str]:
         # Construct filter complex:
         filter_parts: list[str] = []
         if is_image_bg:
-            filter_parts.extend([
-                "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=20:5[bg]",
-                "[0:v]scale=-1:680:force_original_aspect_ratio=decrease[fg]",
-                "[bg][fg]overlay=(W-w)/2:(H-h)/2-70[vbase]",
-            ])
+            filter_parts.append("[0:v]setsar=1[vbase]")
             if has_sub:
                 filter_parts.append(f"[vbase]{sub_filter_str}[vout]")
                 lr_vout = "[vout]"
             else:
                 lr_vout = "[vbase]"
-        elif has_sub:
-            filter_parts.append(f"[0:v]{sub_filter_str}[vout]")
-            lr_vout = "[vout]"
         else:
-            lr_vout = "0:v:0"
+            filter_parts.append("[0:v]scale=1920:1080,setsar=1[vbase]")
+            if has_sub:
+                filter_parts.append(f"[vbase]{sub_filter_str}[vout]")
+                lr_vout = "[vout]"
+            else:
+                lr_vout = "[vbase]"
 
         filter_parts.append(
             "[1:a]pan=mono|c0=0.5*c0+0.5*c1[inst_mono];"
@@ -408,10 +479,7 @@ def build_ffmpeg_command(ctx: BuildContext) -> list[str]:
         cmd.extend(["-filter_complex", full_filter, "-map", lr_vout, "-map", "[aout]"])
 
         cmd.extend([
-            "-c:v", "libx264",
-            "-preset", ctx.preset,
-            "-crf", str(ctx.crf),
-            "-pix_fmt", "yuv420p",
+            *enc_args,
             "-c:a", "aac",
             "-b:a", "320k",
             "-ar", "48000",
@@ -436,10 +504,7 @@ def build_ffmpeg_command(ctx: BuildContext) -> list[str]:
         cmd.extend([
             "-map", "1:a:0",
             "-map", "2:a:0",
-            "-c:v", "libx264",
-            "-preset", ctx.preset,
-            "-crf", str(ctx.crf),
-            "-pix_fmt", "yuv420p",
+            *enc_args,
             "-c:a:0", "aac",
             "-b:a:0", "320k",
             "-ar:a:0", "48000",
@@ -467,6 +532,46 @@ def build_ffmpeg_command(ctx: BuildContext) -> list[str]:
     ])
 
     return cmd
+
+
+def sanitize_filename(name: str) -> str:
+    """Sanitize filename to be cross-platform and Windows filesystem safe.
+
+    Converts illegal filename characters to safe full-width or compatible equivalents:
+    - '/' -> '／'
+    - '\\' -> '＼'
+    - ':' -> '：'
+    - '*' -> '＊'
+    - '?' -> '？'
+    - '"' -> '”'
+    - '<' -> '＜'
+    - '>' -> '＞'
+    - '|' -> '｜'
+
+    Args:
+        name: Desired raw filename.
+
+    Returns:
+        Sanitized, filesystem-safe filename string.
+    """
+    replacements = {
+        "/": "／",
+        "\\": "＼",
+        ":": "：",
+        "*": "＊",
+        "?": "？",
+        '"': "”",
+        "<": "＜",
+        ">": "＞",
+        "|": "｜",
+    }
+    p = Path(name)
+    stem = p.stem
+    ext = p.suffix
+    for bad_char, good_char in replacements.items():
+        stem = stem.replace(bad_char, good_char)
+    stem = stem.strip(". ")
+    return f"{stem}{ext}"
 
 
 def load_project_meta(project_dir: Path) -> dict[str, object]:
@@ -550,8 +655,8 @@ def prune_stale_previews(
         if "_LOCKED_BENCHMARK_" in p.name or p.name in locked_filenames:
             continue
 
-        # Target old preview videos and temporary screenshots
-        if p.suffix.lower() == ".mp4" or p.name.startswith(("test_", "temp_", "preview_frame_", "preview_crop_")):
+        # Target old preview videos, sample frames, and temporary ASS assets
+        if p.suffix.lower() in {".mp4", ".png", ".jpg", ".ass"} or p.name.startswith(("test_", "temp_", "sample_", "preview_frame_", "preview_crop_")):
             try:
                 p.unlink()
                 pruned.append(p.name)
@@ -559,6 +664,77 @@ def prune_stale_previews(
                 print(f"[Warning] Could not remove {p.name}: {e}")
 
     return pruned
+
+
+def generate_approval_token(project_dir: Path, note: str = "Authorized by human") -> Path:
+    """Generate a physical human approval token for long video rendering.
+
+    Axiom: This must ONLY be invoked after explicit human confirmation in the interaction turn.
+    """
+    gk_dir = project_dir / ".gatekeeper"
+    gk_dir.mkdir(parents=True, exist_ok=True)
+    token_file = gk_dir / "HUMAN_APPROVAL_TOKEN.json"
+    payload = {
+        "project": project_dir.name,
+        "timestamp": time.time(),
+        "created_at": datetime.now().isoformat(),
+        "note": note,
+    }
+    with token_file.open("w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, ensure_ascii=False)
+    print(f"[Gatekeeper] Generated human approval token at: {token_file}")
+    return token_file
+
+
+def verify_human_approval_token(
+    project_dir: Path,
+    audio_path: Path | None,
+    ffmpeg_bin: Path,
+) -> None:
+    """Hardware-grade interlock: verify physical approval token for long songs (>= 240.0s).
+
+    Prohibits Agent from autonomously rendering long videos without human approval.
+    """
+    if audio_path is None or not audio_path.is_file():
+        return
+
+    # Probe duration
+    cmd = [str(ffmpeg_bin), "-i", str(audio_path)]
+    res = subprocess.run(
+        cmd,
+        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        text=True,
+        errors="replace",
+    )
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", res.stderr)
+    total_dur = 0.0
+    if m:
+        total_dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+
+    if total_dur < 240.0:
+        return  # Exemption for short clips / preview snippets
+
+    token_file = project_dir / ".gatekeeper" / "HUMAN_APPROVAL_TOKEN.json"
+    if not token_file.is_file():
+        raise PermissionError(
+            f"\n[INTERLOCK BLOCKED] Long video rendering ({total_dur:.1f}s >= 240.0s) requires physical human authorization token!\n"
+            f"Missing approval token at: {token_file}\n"
+            f"Agent is physically prohibited from autonomous long rendering. "
+            f"You MUST stop immediately, present preview clips to the user, and obtain explicit confirmation before generating an approval token!"
+        )
+
+    try:
+        data = json.loads(token_file.read_text(encoding="utf-8"))
+        token_time = float(data.get("timestamp", 0))
+        if time.time() - token_time > 1800:
+            raise PermissionError("Human approval token has expired (>30 minutes). Re-verification with user required.")
+    except Exception as err:
+        raise PermissionError(f"Invalid human approval token: {err}")
+
+    # Consume token upon verification (one-time single-use)
+    token_file.unlink(missing_ok=True)
+    print(f"[Interlock] [OK] Valid Human Approval Token verified and consumed for long video ({total_dur:.1f}s).")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -655,6 +831,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="FFmpeg movflags (default: +faststart).",
     )
     parser.add_argument(
+        "--encoder",
+        choices=["auto", "h264_nvenc", "h264_qsv", "h264_amf", "libx264"],
+        default="auto",
+        help="H.264 video encoder pipeline ('auto', 'h264_nvenc', 'h264_qsv', 'h264_amf', 'libx264'). Default: auto.",
+    )
+    parser.add_argument(
         "--bg-style",
         choices=["fill", "ambient"],
         default="ambient",
@@ -665,7 +847,202 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print resolved assets and generated FFmpeg command without executing.",
     )
+    parser.add_argument(
+        "--generate-token",
+        action="store_true",
+        help="Generate a human approval token for the project (only call after explicit user confirmation).",
+    )
+    parser.add_argument(
+        "--skip-token-check",
+        action="store_true",
+        help="Bypass token check (only for testing/CI).",
+    )
     return parser
+
+
+def build_video_for_project(
+    project_dir: Path,
+    audio_mode: str | None = None,
+    encoder: str = "auto",
+    crf: int = 19,
+    preset: str = "medium",
+    bg_style: str = "ambient",
+    output_mp4: Path | None = None,
+    dry_run: bool = False,
+    ffmpeg_path: str | None = None,
+    start: str | None = None,
+    duration: str | float | None = None,
+    skip_token_check: bool = False,
+) -> Path:
+    """Build KTV production MP4 video for a project directory.
+
+    Args:
+        project_dir: Path to song project directory.
+        audio_mode: Audio mode ('on_vocal', 'off_vocal', 'lr_channel', 'dual_stream').
+        encoder: Encoder string or 'auto'.
+        crf: CRF factor.
+        preset: Preset string.
+        bg_style: Background style ('ambient' or 'fill').
+        output_mp4: Optional custom output path.
+        dry_run: If True, do not run FFmpeg.
+        ffmpeg_path: Optional explicit FFmpeg binary path.
+        start: Optional start seek position or timecode.
+        duration: Optional duration to encode.
+
+    Returns:
+        Path: Path to the generated MP4 file.
+
+    Raises:
+        RuntimeError: If FFmpeg encoding fails.
+    """
+    project_dir = project_dir.resolve()
+    ffmpeg_bin = find_ffmpeg(ffmpeg_path)
+
+    meta = load_project_meta(project_dir)
+    resolved_audio_mode = audio_mode or str(meta.get("audio_mode", "on_vocal"))
+
+    if encoder == "auto":
+        resolved_encoder = detect_best_h264_encoder(ffmpeg_bin)
+    else:
+        resolved_encoder = encoder
+
+    video_bg, inst_audio, vocal_audio, subtitle_ass = resolve_project_inputs(
+        project_dir,
+        audio_mode=resolved_audio_mode,
+        no_subtitle=False,
+    )
+
+    output_dir = project_dir / "04_output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Automated Lifecycle Pruning: clear unconfirmed preview assets and temporary frames
+    preview_dir = output_dir / "preview"
+    if preview_dir.is_dir() and not dry_run:
+        pruned = prune_stale_previews(preview_dir)
+        if pruned:
+            print(f"[Prune] Cleared {len(pruned)} stale preview assets from {preview_dir.name}: {', '.join(pruned[:5])}{'...' if len(pruned) > 5 else ''}")
+
+    if output_mp4 is None:
+        title = str(meta.get("title") or "").strip()
+        artist = str(meta.get("artist") or "").strip()
+        mode_label = resolved_audio_mode.replace("_", " ")
+        if title and artist:
+            raw_name = f"【ニコカラ／卡拉OK字幕】{title} - {artist} {mode_label}.mp4"
+        elif title:
+            raw_name = f"【ニコカラ／卡拉OK字幕】{title} {mode_label}.mp4"
+        else:
+            raw_name = f"【ニコカラ／卡拉OK字幕】{project_dir.name} {mode_label}.mp4"
+        target_output = output_dir / sanitize_filename(raw_name)
+    else:
+        target_output = output_mp4.resolve()
+    target_output.parent.mkdir(parents=True, exist_ok=True)
+
+    ctx = BuildContext(
+        ffmpeg_bin=ffmpeg_bin,
+        project_dir=project_dir,
+        video_bg=video_bg,
+        inst_audio=inst_audio,
+        vocal_audio=vocal_audio,
+        subtitle_ass=subtitle_ass,
+        output_mp4=target_output,
+        audio_mode=resolved_audio_mode,
+        crf=crf,
+        preset=preset,
+        dry_run=dry_run,
+        bg_style=bg_style,
+        start=start,
+        duration=duration,
+        encoder=resolved_encoder,
+    )
+
+    if not dry_run and not skip_token_check and start is None and duration is None:
+        verify_human_approval_token(project_dir, vocal_audio or inst_audio, ffmpeg_bin)
+
+    cmd = build_ffmpeg_command(ctx)
+    if dry_run:
+        print("[DRY-RUN] Command:", subprocess.list2cmdline(cmd))
+        return target_output
+
+    print(f"[INFO] Rendering video with {resolved_encoder} to: {target_output.name}...")
+    t_encode_start = time.perf_counter()
+    process = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if process.returncode != 0:
+        err_tail = (process.stderr or "")[-2000:]
+        raise RuntimeError(f"FFmpeg failed with exit code {process.returncode}:\n{err_tail}")
+
+    dur_sec = round(time.perf_counter() - t_encode_start, 2)
+    size_mb = round(target_output.stat().st_size / (1024 * 1024), 2) if target_output.exists() else 0.0
+    print(f"[INFO] Rendered successfully in {dur_sec}s ({size_mb} MB) -> {target_output.name}")
+
+    export_video_cover(project_dir, target_output)
+    return target_output
+
+
+def export_video_cover(project_dir: Path, output_mp4: Path) -> Path | None:
+    """Export a 1920x1080 delivery cover alongside the production MP4.
+
+    Source priority (per AGENTS.md Video Cover Delivery Standard):
+    1. Official MV cover image: `03_video_bg/mv_cover.*` when provided.
+    2. Official song artwork: `03_video_bg/cover.jpg|png` composited centered
+       on the song's own pre-rendered ambient background.
+    Output name mirrors the production MP4 basename with a `.png` extension.
+
+    Args:
+        project_dir: Song project directory.
+        output_mp4: Path of the rendered production MP4.
+
+    Returns:
+        Path of the exported cover PNG, or None when no source art exists.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        print("[Cover] PIL unavailable - skip cover export")
+        return None
+
+    bg_dir = project_dir / "03_video_bg"
+    out_path = output_mp4.with_suffix(".png")
+
+    source = None
+    for name in ("mv_cover.png", "mv_cover.jpg"):
+        candidate = bg_dir / name
+        if candidate.is_file():
+            source = candidate
+            break
+
+    if source is not None:
+        img = Image.open(source).convert("RGB")
+        img = img.resize((1920, 1080), Image.LANCZOS)
+        img.save(out_path, "PNG", optimize=True)
+        print(f"[Cover] Exported official MV cover -> {out_path.name}")
+        return out_path
+
+    art = None
+    for name in ("cover.png", "cover.jpg"):
+        candidate = bg_dir / name
+        if candidate.is_file():
+            art = candidate
+            break
+    ambient = bg_dir / "ambient_bg_1080p.png"
+    if art is None or not ambient.is_file():
+        print("[Cover] No cover source available - skip cover export")
+        return None
+
+    bg = Image.open(ambient).convert("RGB")
+    art_img = Image.open(art).convert("RGB")
+    art_img = art_img.resize((1080, 1080), Image.LANCZOS)
+    x0 = (1920 - 1080) // 2
+    canvas = bg.copy()
+    canvas.paste(art_img, (x0, 0))
+    canvas.save(out_path, "PNG", optimize=True)
+    print(f"[Cover] Exported artwork cover -> {out_path.name}")
+    return out_path
 
 
 def main() -> int:
@@ -677,7 +1054,6 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
 
-    # Resolve project directory
     workspace_root = Path(__file__).resolve().parent.parent
     raw_project = Path(args.project)
     if raw_project.is_dir():
@@ -690,121 +1066,29 @@ def main() -> int:
         print(f"[ERROR] Project directory '{args.project}' not found.", file=sys.stderr)
         return 1
 
-    try:
-        ffmpeg_bin = find_ffmpeg(args.ffmpeg_path)
-    except FileNotFoundError as err:
-        print(f"[ERROR] {err}", file=sys.stderr)
-        return 1
-
-    meta = load_project_meta(project_dir)
-    audio_mode = args.mode or str(meta.get("audio_mode", "on_vocal"))
+    if args.generate_token:
+        generate_approval_token(project_dir)
+        return 0
 
     try:
-        video_bg, inst_audio, vocal_audio, subtitle_ass = resolve_project_inputs(
+        custom_out = Path(args.output).resolve() if args.output else None
+        build_video_for_project(
             project_dir,
-            audio_mode=audio_mode,
-            custom_video=args.video,
-            custom_inst=args.inst,
-            custom_vocal=args.vocal,
-            custom_ass=args.ass,
-            no_subtitle=args.no_subtitle,
+            audio_mode=args.mode,
+            encoder=args.encoder,
+            crf=args.crf,
+            preset=args.preset,
+            bg_style=args.bg_style,
+            output_mp4=custom_out,
+            dry_run=args.dry_run,
+            ffmpeg_path=args.ffmpeg_path,
+            start=args.start,
+            duration=args.duration,
+            skip_token_check=args.skip_token_check,
         )
-    except FileNotFoundError as err:
-        print(f"[ERROR] {err}", file=sys.stderr)
-        return 1
-
-    output_dir = project_dir / "04_output"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    if args.output:
-        output_mp4 = Path(args.output).resolve()
-    else:
-        output_mp4 = output_dir / f"{project_dir.name}_{audio_mode}.mp4"
-    output_mp4.parent.mkdir(parents=True, exist_ok=True)
-
-    # Automated preview pruning if target directory is named preview or contains preview
-    target_parent = output_mp4.parent
-    is_preview_dir = (
-        target_parent.name.lower() == "preview"
-        or "preview" in [part.lower() for part in target_parent.parts]
-    )
-    if is_preview_dir and not args.dry_run:
-        locked_file = target_parent / "locked_versions.json"
-        if not locked_file.exists():
-            fallback_locked = project_dir / "04_output" / "preview" / "locked_versions.json"
-            if fallback_locked.exists():
-                locked_file = fallback_locked
-        pruned = prune_stale_previews(
-            output_dir=target_parent,
-            locked_file=locked_file,
-            current_target_filename=output_mp4.name,
-        )
-        if pruned:
-            print(
-                f"[Prune] Cleared {len(pruned)} stale preview assets in '{target_parent.name}': "
-                f"{', '.join(pruned[:5])}{'...' if len(pruned) > 5 else ''}"
-            )
-
-    ctx = BuildContext(
-        ffmpeg_bin=ffmpeg_bin,
-        project_dir=project_dir,
-        video_bg=video_bg,
-        inst_audio=inst_audio,
-        vocal_audio=vocal_audio,
-        subtitle_ass=subtitle_ass,
-        output_mp4=output_mp4,
-        audio_mode=audio_mode,
-        crf=args.crf,
-        preset=args.preset,
-        dry_run=args.dry_run,
-        bg_style=args.bg_style,
-        start=args.start,
-        duration=args.duration,
-        movflags=args.movflags,
-    )
-
-    try:
-        cmd = build_ffmpeg_command(ctx)
-    except ValueError as err:
-        print(f"[ERROR] Command generation failed: {err}", file=sys.stderr)
-        return 1
-
-    print("==================================================")
-    print(" NicoKara / 纯K KTV Video Synthesizer")
-    print("==================================================")
-    print(f"Project:      {project_dir.name}")
-    print(f"FFmpeg:       {ffmpeg_bin}")
-    print(f"Mode:         {audio_mode}")
-    print(f"Background:   {video_bg.name}")
-    print(f"Instrumental: {inst_audio.name if inst_audio else '[None/Skipped]'}")
-    print(f"Vocal:        {vocal_audio.name if vocal_audio else '[None]'}")
-    print(f"Subtitle:     {subtitle_ass.name if subtitle_ass else '[None/Skipped]'}")
-    if ctx.start:
-        print(f"Start:        {ctx.start}")
-    if ctx.duration:
-        print(f"Duration:     {ctx.duration}")
-    print(f"Output:       {output_mp4}")
-    print("==================================================")
-
-    if ctx.dry_run:
-        print("[DRY-RUN] Generated FFmpeg command arguments:\n")
-        cmd_str = subprocess.list2cmdline(cmd)
-        print(cmd_str)
-        print("\n[DRY-RUN] Execution skipped successfully.")
         return 0
-
-    print("[INFO] Executing FFmpeg rendering pipeline...")
-    try:
-        process = subprocess.run(cmd, check=False)
-        if process.returncode != 0:
-            print(
-                f"[ERROR] FFmpeg failed with exit code {process.returncode}.",
-                file=sys.stderr,
-            )
-            return process.returncode
-        print(f"\n[SUCCESS] Render finished successfully! Output saved to:\n{output_mp4}")
-        return 0
-    except OSError as err:
-        print(f"[ERROR] Failed to execute FFmpeg: {err}", file=sys.stderr)
+    except Exception as err:
+        print(f"[ERROR] Build failed: {err}", file=sys.stderr)
         return 1
 
 

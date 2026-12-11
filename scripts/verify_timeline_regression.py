@@ -50,7 +50,7 @@ def load_lines(json_path: Path) -> dict[str, dict]:
 def compare_timelines(
     baseline_path: Path,
     current_path: Path,
-    allowed_lines: set[str],
+    allowed_lines: set[str] | None = None,
     max_drift: float = 0.040,
 ) -> bool:
     """Compare current alignment against baseline to guarantee zero regression.
@@ -64,6 +64,9 @@ def compare_timelines(
     Returns:
         bool: True if zero unintended regression detected, False otherwise.
     """
+    if allowed_lines is None:
+        allowed_lines = set()
+
     baseline = load_lines(baseline_path)
     current = load_lines(current_path)
 
@@ -109,13 +112,55 @@ def compare_timelines(
     return True
 
 
+def resolve_paths(target: Path, current: Path | None) -> tuple[Path, Path]:
+    """Resolve baseline and current paths from CLI arguments.
+
+    Args:
+        target: Project directory or baseline json path.
+        current: Optional current json path.
+
+    Returns:
+        tuple[Path, Path]: (baseline_path, current_path)
+    """
+    if current is not None:
+        return target, current
+
+    if target.is_dir():
+        curr_path = target / "02_lyrics" / "aligned_full.json"
+        base_path = target / "02_lyrics" / "aligned_full_baseline.json"
+        if base_path.is_file():
+            return base_path, curr_path
+
+        import subprocess
+
+        try:
+            rel_path = curr_path.as_posix()
+            res = subprocess.run(
+                ["git", "show", f"HEAD:{rel_path}"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            base_path.write_text(res.stdout, encoding="utf-8")
+            print(f"Extracted baseline snapshot from git HEAD: {base_path}")
+            return base_path, curr_path
+        except Exception as e:
+            msg = f"Baseline file not found at {base_path} and failed to extract from git HEAD: {e}"
+            raise FileNotFoundError(msg) from e
+
+    raise ValueError(f"When providing a single path argument, it must be a project directory: {target}")
+
+
 def main() -> None:
     """CLI entrypoint for timeline regression audit."""
     parser = argparse.ArgumentParser(description="Zero-regression timeline validator for NicoKara KTV.")
-    parser.add_argument("baseline", type=Path, help="Path to established baseline aligned_full.json")
-    parser.add_argument("current", type=Path, help="Path to current aligned_full.json to verify")
+    parser.add_argument("baseline", type=Path, help="Path to established baseline aligned_full.json or project directory")
+    parser.add_argument("current", type=Path, nargs="?", default=None, help="Path to current aligned_full.json to verify")
     parser.add_argument(
         "--allow",
+        "--allowed",
+        dest="allow",
         type=str,
         default="",
         help="Comma-separated list of allowed target keys to change (e.g. 'lead_6,backing_3')",
@@ -129,8 +174,9 @@ def main() -> None:
 
     args = parser.parse_args()
     allowed = {item.strip() for item in args.allow.split(",") if item.strip()}
+    base_path, curr_path = resolve_paths(args.baseline, args.current)
 
-    passed = compare_timelines(args.baseline, args.current, allowed, args.max_drift)
+    passed = compare_timelines(base_path, curr_path, allowed, args.max_drift)
     sys.exit(0 if passed else 1)
 
 
